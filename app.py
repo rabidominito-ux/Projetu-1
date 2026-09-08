@@ -6,26 +6,14 @@ import pandas as pd
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.platypus import (
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
-
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 import seaborn as sns
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+from sklearn.tree import plot_tree
 import joblib
 import streamlit as st
-
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-)
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.preprocessing import LabelEncoder
-from sklearn.tree import DecisionTreeClassifier, plot_tree
 
 try:
     import plotly.graph_objects as go
@@ -41,18 +29,9 @@ from database import (
     save_extra_to_db,
     verify_user,
 )
+from ui_components import render_custom_css, render_header, render_kpi_card
 
-from ui_components import (
-    render_custom_css,
-    render_header,
-    render_kpi_card,
-)
-
-
-# ============================================================
-# KONFIGURASAUN
-# ============================================================
-
+# --- VARIAVEL GLOBAL ---
 nota_cols = [
     "Asiduidade",
     "Pontualidade",
@@ -63,2252 +42,456 @@ nota_cols = [
     "Disiplina",
     "Responsabilidade",
 ]
-
 target_col = "Rezultadu_Avaliasaun"
-
 MODEL_PATH = "modelu_cfp.pkl"
 
-CLASSES = [
-    "Bom",
-    "Insuficiente",
-    "Muito Bom",
-    "Suficiente",
-]
-
-
-# ============================================================
-# LOAD MODEL
-# ============================================================
-
 def carregar_modelo_colab():
+    """Karga modelu PKL husi Colab no prepara LabelEncoder"""
     model = joblib.load(MODEL_PATH)
-
     le = LabelEncoder()
-    le.fit(CLASSES)
-
+    le.fit(["Bom", "Insuficiente", "Muito Bom", "Suficiente"])
     return model, le
 
-
-# ============================================================
-# STREAMLIT CONFIG
-# ============================================================
-
 st.set_page_config(
-    page_title="Sistema Avaliasaun CFP",
-    page_icon="📊",
+    page_title="Sistema Klasifikasaun CFP - RDTL",
+    page_icon="🌳",
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 
-
-# ============================================================
-# CUSTOM CSS
-# ============================================================
-
-try:
-    render_custom_css()
-except Exception:
-    st.markdown(
-        """
-        <style>
-        .main {
-            padding-top: 1rem;
-        }
-
-        .kpi-card {
-            padding: 20px;
-            border-radius: 12px;
-            border: 1px solid #ddd;
-            text-align: center;
-            margin-bottom: 10px;
-        }
-
-        .kpi-value {
-            font-size: 28px;
-            font-weight: bold;
-        }
-
-        .kpi-label {
-            font-size: 14px;
-            color: #666;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-# ============================================================
-# DATABASE
-# ============================================================
-
+render_custom_css()
 init_db()
-
-
-# ============================================================
-# LOGIN
-# ============================================================
-
-if "logged_in" not in st.session_state:
-    st.session_state.logged_in = False
-
-
-if not st.session_state.logged_in:
-
-    st.title("🔐 Login Sistema")
-
-    st.write(
-        "Favor autentika an ho username no password atu asesu sistema."
-    )
-
-    with st.form("login_form"):
-
-        username = st.text_input(
-            "Username",
-            placeholder="Hatama username",
-        )
-
-        password = st.text_input(
-            "Password",
-            type="password",
-            placeholder="Hatama password",
-        )
-
-        submit_login = st.form_submit_button(
-            "Login",
-            use_container_width=True,
-        )
-
-        if submit_login:
-
-            if verify_user(username, password):
-
-                st.session_state.logged_in = True
-                st.session_state.username = username
-
-                st.success("Login susesu.")
-                st.rerun()
-
-            else:
-
-                st.error(
-                    "Username ka password sala. Favor koko fali."
-                )
-
-    st.stop()
-
-
-# ============================================================
-# HEADER
-# ============================================================
-
-try:
-    render_header(
-        "Sistema Avaliasaun no Klasifikasaun Desempenhu Funsionariu"
-    )
-except Exception:
-    st.title(
-        "📊 Sistema Avaliasaun no Klasifikasaun Desempenhu Funsionariu"
-    )
-
-    st.caption(
-        "Komisaun Funsaun Publika - Metode Decision Tree"
-    )
-
-
-# ============================================================
-# LOGOUT
-# ============================================================
-
-with st.sidebar:
-
-    st.markdown("### 👤 Utilizadór")
-
-    st.write(
-        st.session_state.get(
-            "username",
-            "admin",
-        )
-    )
-
-    if st.button(
-        "🚪 Logout",
-        use_container_width=True,
-    ):
-
-        st.session_state.logged_in = False
-
-        if "username" in st.session_state:
-            del st.session_state.username
-
-        st.rerun()
-
-
-# ============================================================
-# LOAD DATASET
-# ============================================================
 
 @st.cache_data
 def load_data(file):
-
-    df = pd.read_excel(file)
-
-    return df
-
-
-# ============================================================
-# SIDEBAR DATASET UPLOAD
-# ============================================================
-
-with st.sidebar:
-
-    st.markdown("---")
-
-    st.subheader("📁 Dataset")
-
-    uploaded_file = st.file_uploader(
-        "Upload Dataset Excel",
-        type=["xlsx", "xls"],
-    )
-
-
-# ============================================================
-# DEFAULT DATASET
-# ============================================================
-
-if uploaded_file is None:
-
-    try:
-
-        df_original = pd.read_excel(
-            "Dadus comissão da função pública.xlsx"
-        )
-
-    except Exception:
-
-        try:
-
-            df_original = pd.read_excel(
-                "Dadus CFP.xlsx"
-            )
-
-        except Exception:
-
-            st.warning(
-                "Favor upload dataset Excel atu kontinua."
-            )
-
-            st.stop()
-
-else:
-
-    df_original = load_data(uploaded_file)
-
-
-# ============================================================
-# RENAME COLUMNS
-# ============================================================
-
-rename_map = {
-    "Column1": "ID",
-    "Column2": "Naran",
-    "Column3": "Departamentu",
-    "Column4": "Kargu",
-    "Column5": "Asiduidade",
-    "Column6": "Pontualidade",
-    "Column7": "Produtividade",
-    "Column8": "Kualidade_Servisu",
-    "Column9": "Kooperasaun",
-    "Column10": "Inisiativa",
-    "Column11": "Disiplina",
-    "Column12": "Responsabilidade",
-    "Column13": "Media",
-    "Column14": "Rezultadu_Avaliasaun",
-    "Column15": "ID_SIGAP",
-    "Column16": "ID_GRP",
-    "Column17": "Sexo",
-    "Column18": "Local_Trabalho",
-    "Column19": "Cargo",
-    "Column20": "Data_Avaliasaun",
-    "Column21": "Observasaun",
-    "Column22": "Status",
-    "Column23": "Extra",
-}
-
-
-df_original = df_original.rename(
-    columns=rename_map
-)
-
-
-# ============================================================
-# CHECK REQUIRED COLUMNS
-# ============================================================
-
-missing_cols = [
-    col
-    for col in nota_cols + [target_col]
-    if col not in df_original.columns
-]
-
-if missing_cols:
-
-    st.error(
-        "Dataset la kompletu. Koluna hirak ne'e falta: "
-        + ", ".join(missing_cols)
-    )
-
-    st.stop()
-
-
-# ============================================================
-# CLEAN ORIGINAL DATASET
-# ============================================================
-
-df_base = df_original.copy()
-
-
-# Convert features to numeric
-for col in nota_cols:
-
-    df_base[col] = pd.to_numeric(
-        df_base[col],
-        errors="coerce",
-    )
-
-
-# Remove rows with missing ML data
-df_base = df_base.dropna(
-    subset=nota_cols + [target_col]
-).copy()
-
-
-# Keep only valid target classes
-df_base = df_base[
-    df_base[target_col].astype(str).isin(CLASSES)
-].copy()
-
-
-df_base[target_col] = (
-    df_base[target_col]
-    .astype(str)
-    .str.strip()
-)
-
-
-# Reset index
-df_base = df_base.reset_index(drop=True)
-
-
-# ============================================================
-# LOAD EXTRA RECORDS FROM DATABASE
-# ============================================================
-
-extra_records = load_extra_from_db()
-
-
-if extra_records:
-
-    df_extra = pd.DataFrame(extra_records)
-
-    for col in nota_cols:
-
-        if col in df_extra.columns:
-
-            df_extra[col] = pd.to_numeric(
-                df_extra[col],
-                errors="coerce",
-            )
-
-    if target_col in df_extra.columns:
-
-        df_extra[target_col] = (
-            df_extra[target_col]
-            .astype(str)
-            .str.strip()
-        )
-
-    df_extra = df_extra.dropna(
-        subset=nota_cols + [target_col]
-    )
-
-    df_extra = df_extra[
-        df_extra[target_col].isin(CLASSES)
-    ]
-
-    # Combine database records with original dataset
-    df_filtered = pd.concat(
-        [
-            df_base,
-            df_extra,
-        ],
-        ignore_index=True,
-    )
-
-else:
-
-    df_filtered = df_base.copy()
-
-
-# ============================================================
-# REMOVE DUPLICATE ID SIGAP
-# ============================================================
-
-if "ID_SIGAP" in df_filtered.columns:
-
-    df_filtered = df_filtered.drop_duplicates(
-        subset=["ID_SIGAP"],
-        keep="last",
-    )
-
-
-elif "id_sigap" in df_filtered.columns:
-
-    df_filtered = df_filtered.drop_duplicates(
-        subset=["id_sigap"],
-        keep="last",
-    )
-
-
-df_filtered = df_filtered.reset_index(
-    drop=True
-)
-
-
-# ============================================================
-# SIDEBAR FILTER
-# ============================================================
-
-with st.sidebar:
-
-    st.markdown("---")
-
-    st.subheader("🔎 Filtro")
-
-    if "Cargo" in df_filtered.columns:
-
-        cargos = sorted(
-            [
-                str(x)
-                for x in df_filtered["Cargo"]
-                .dropna()
-                .unique()
-            ]
-        )
-
-        selected_cargo = st.selectbox(
-            "Kargu",
-            ["Hotu"] + cargos,
-        )
-
-    elif "cargo" in df_filtered.columns:
-
-        cargos = sorted(
-            [
-                str(x)
-                for x in df_filtered["cargo"]
-                .dropna()
-                .unique()
-            ]
-        )
-
-        selected_cargo = st.selectbox(
-            "Kargu",
-            ["Hotu"] + cargos,
-        )
-
-    else:
-
-        selected_cargo = "Hotu"
-
-
-# Apply filter for dashboard/prediction
-if selected_cargo != "Hotu":
-
-    if "Cargo" in df_filtered.columns:
-
-        df_display = df_filtered[
-            df_filtered["Cargo"].astype(str)
-            == selected_cargo
-        ].copy()
-
-    elif "cargo" in df_filtered.columns:
-
-        df_display = df_filtered[
-            df_filtered["cargo"].astype(str)
-            == selected_cargo
-        ].copy()
-
-    else:
-
-        df_display = df_filtered.copy()
-
-else:
-
-    df_display = df_filtered.copy()
-
-
-# ============================================================
-# LOAD MODEL
-# ============================================================
-
-try:
-
-    model, le = carregar_modelo_colab()
-
-except Exception as e:
-
-    st.error(
-        f"Modelu la bele karga: {e}"
-    )
-
-    st.stop()
-
-
-# ============================================================
-# PREDICTION FOR ALL DISPLAY DATA
-# ============================================================
-
-try:
-
-    X_all = df_display[nota_cols].copy()
-
-    predictions_encoded = model.predict(
-        X_all
-    )
-
-    predictions = le.inverse_transform(
-        predictions_encoded.astype(int)
-    )
-
-    df_display["Prediction"] = predictions
-
-except Exception as e:
-
-    st.error(
-        f"Erro iha prosesu prediction: {e}"
-    )
-
-    st.stop()
-
-
-# ============================================================
-# TABS
-# ============================================================
-
-tab1, tab2, tab3 = st.tabs(
-    [
-        "📊 Dashboard Analítiku",
-        "🤖 Modelu & Performance",
-        "🔮 Prediksaun & Gestaun Dadus",
-    ]
-)
-
-
-# ============================================================
-# TAB 1 - DASHBOARD
-# ============================================================
-
-with tab1:
-
-    st.header(
-        "📊 Dashboard Analítiku"
-    )
-
-    st.write(
-        "Dashboard ne'e hatudu informasaun geral kona-ba "
-        "dataset no rezultadu klasifikasaun."
-    )
-
-    total_data = len(df_display)
-
-    total_bom = int(
-        (df_display["Prediction"] == "Bom").sum()
-    )
-
-    total_insuficiente = int(
-        (
-            df_display["Prediction"]
-            == "Insuficiente"
-        ).sum()
-    )
-
-    total_muito_bom = int(
-        (
-            df_display["Prediction"]
-            == "Muito Bom"
-        ).sum()
-    )
-
-    total_suficiente = int(
-        (
-            df_display["Prediction"]
-            == "Suficiente"
-        ).sum()
-    )
-
-
-    # --------------------------------------------------------
-    # KPI
-    # --------------------------------------------------------
-
-    col1, col2, col3, col4, col5 = st.columns(5)
-
-    with col1:
-
-        try:
-            render_kpi_card(
-                "Total Funsionariu",
-                total_data,
-            )
-        except Exception:
-            st.metric(
-                "Total Funsionariu",
-                total_data,
-            )
-
-    with col2:
-
-        try:
-            render_kpi_card(
-                "Bom",
-                total_bom,
-            )
-        except Exception:
-            st.metric(
-                "Bom",
-                total_bom,
-            )
-
-    with col3:
-
-        try:
-            render_kpi_card(
-                "Insuficiente",
-                total_insuficiente,
-            )
-        except Exception:
-            st.metric(
-                "Insuficiente",
-                total_insuficiente,
-            )
-
-    with col4:
-
-        try:
-            render_kpi_card(
-                "Muito Bom",
-                total_muito_bom,
-            )
-        except Exception:
-            st.metric(
-                "Muito Bom",
-                total_muito_bom,
-            )
-
-    with col5:
-
-        try:
-            render_kpi_card(
-                "Suficiente",
-                total_suficiente,
-            )
-        except Exception:
-            st.metric(
-                "Suficiente",
-                total_suficiente,
-            )
-
-
-    st.markdown("---")
-
-
-    # --------------------------------------------------------
-    # DATA TABLE
-    # --------------------------------------------------------
-
-    st.subheader(
-        "📋 Tabela Rezultadu Klasifikasaun"
-    )
-
-    display_cols = []
-
-    for col in [
-        "ID",
-        "Naran",
-        "Departamentu",
-        "Kargu",
-        "Cargo",
-        "ID_SIGAP",
-        "id_sigap",
-    ]:
-
-        if col in df_display.columns:
-
-            display_cols.append(col)
-
-
-    display_cols += nota_cols
-
-    if target_col in df_display.columns:
-
-        display_cols.append(target_col)
-
-    display_cols.append(
-        "Prediction"
-    )
-
-
-    display_cols = list(
-        dict.fromkeys(
-            [
-                col
-                for col in display_cols
-                if col in df_display.columns
-            ]
-        )
-    )
-
-
-    st.dataframe(
-        df_display[display_cols],
-        use_container_width=True,
-        hide_index=True,
-    )
-
-
-    # --------------------------------------------------------
-    # CATEGORY SUMMARY
-    # --------------------------------------------------------
-
-    st.subheader(
-        "📈 Rezumu Klasifikasaun"
-    )
-
-    summary = (
-        df_display["Prediction"]
-        .value_counts()
-        .reindex(
-            CLASSES,
-            fill_value=0,
-        )
-        .reset_index()
-    )
-
-    summary.columns = [
-        "Kategoria",
-        "Total",
-    ]
-
-    st.dataframe(
-        summary,
-        use_container_width=True,
-        hide_index=True,
-    )
-
-
-    # --------------------------------------------------------
-    # CHARTS
-    # --------------------------------------------------------
-
-    col_chart1, col_chart2 = st.columns(2)
-
-
-    with col_chart1:
-
-        st.subheader(
-            "📊 Distribuisaun Kategoria"
-        )
-
-        if go is not None:
-
-            fig_bar = go.Figure()
-
-            fig_bar.add_trace(
-                go.Bar(
-                    x=summary["Kategoria"],
-                    y=summary["Total"],
-                    text=summary["Total"],
-                    textposition="auto",
-                )
-            )
-
-            fig_bar.update_layout(
-                xaxis_title="Kategoria",
-                yaxis_title="Total Funsionariu",
-                height=400,
-            )
-
-            st.plotly_chart(
-                fig_bar,
-                use_container_width=True,
-            )
-
-        else:
-
-            st.bar_chart(
-                summary.set_index(
-                    "Kategoria"
-                )
-            )
-
-
-    with col_chart2:
-
-        st.subheader(
-            "🍩 Persentajen Kategoria"
-        )
-
-        if go is not None:
-
-            fig_donut = go.Figure(
-                data=[
-                    go.Pie(
-                        labels=summary[
-                            "Kategoria"
-                        ],
-                        values=summary[
-                            "Total"
-                        ],
-                        hole=0.5,
-                    )
-                ]
-            )
-
-            fig_donut.update_layout(
-                height=400,
-            )
-
-            st.plotly_chart(
-                fig_donut,
-                use_container_width=True,
-            )
-
-        else:
-
-            st.write(summary)
-
-
-    # --------------------------------------------------------
-    # CSV DOWNLOAD
-    # --------------------------------------------------------
-
-    st.subheader(
-        "⬇️ Exporta Dadus"
-    )
-
-    csv_data = df_display.to_csv(
-        index=False
-    ).encode("utf-8")
-
-    st.download_button(
-        label="📥 Download CSV",
-        data=csv_data,
-        file_name="rezultadu_klasifikasaun_cfp.csv",
-        mime="text/csv",
-    )
-
-
-    # --------------------------------------------------------
-    # PDF
-    # --------------------------------------------------------
-
-    def generate_pdf(dataframe):
-
-        buffer = BytesIO()
-
-        doc = SimpleDocTemplate(
-            buffer,
-            pagesize=letter,
-        )
-
-        styles = getSampleStyleSheet()
-
-        story = []
-
-        title_style = ParagraphStyle(
-            "TitleCustom",
-            parent=styles["Title"],
-            fontSize=16,
-            spaceAfter=15,
-        )
-
-        story.append(
-            Paragraph(
-                "Relatóriu Klasifikasaun Funsionariu",
-                title_style,
-            )
-        )
-
-        story.append(
-            Spacer(1, 10)
-        )
-
-        story.append(
-            Paragraph(
-                f"Total dadus: {len(dataframe)}",
-                styles["Normal"],
-            )
-        )
-
-        story.append(
-            Spacer(1, 10)
-        )
-
-        pdf_cols = [
-            col
-            for col in [
-                "Naran",
-                "ID_SIGAP",
-                "Prediction",
-            ]
-            if col in dataframe.columns
-        ]
-
-        if not pdf_cols:
-
-            pdf_cols = [
-                "Prediction"
-            ]
-
-        pdf_df = dataframe[
-            pdf_cols
-        ].copy()
-
-        table_data = [
-            pdf_cols
-        ]
-
-        for _, row in pdf_df.iterrows():
-
-            table_data.append(
-                [
-                    str(row[col])
-                    for col in pdf_cols
-                ]
-            )
-
-        table = Table(
-            table_data,
-            repeatRows=1,
-        )
-
-        table.setStyle(
-            TableStyle(
-                [
-                    (
-                        "BACKGROUND",
-                        (0, 0),
-                        (-1, 0),
-                        colors.grey,
-                    ),
-                    (
-                        "TEXTCOLOR",
-                        (0, 0),
-                        (-1, 0),
-                        colors.white,
-                    ),
-                    (
-                        "GRID",
-                        (0, 0),
-                        (-1, -1),
-                        0.5,
-                        colors.black,
-                    ),
-                    (
-                        "FONTNAME",
-                        (0, 0),
-                        (-1, 0),
-                        "Helvetica-Bold",
-                    ),
-                    (
-                        "FONTSIZE",
-                        (0, 0),
-                        (-1, -1),
-                        7,
-                    ),
-                ]
-            )
-        )
-
-        story.append(table)
-
-        doc.build(story)
-
-        buffer.seek(0)
-
-        return buffer
-
-
-    pdf_file = generate_pdf(
-        df_display
-    )
-
-
-    st.download_button(
-        label="📄 Download PDF",
-        data=pdf_file,
-        file_name="relatoriu_klasifikasaun_cfp.pdf",
-        mime="application/pdf",
-    )
-
-
-# ============================================================
-# TAB 2 - MODEL & PERFORMANCE
-# ============================================================
-
-with tab2:
-
-    st.header(
-        "🤖 Modelu & Performance"
-    )
-
-    st.write(
-        "Parte ida ne'e hatudu informasaun dataset, "
-        "divizaun training/testing, performance modelu "
-        "no rezultadu 5-Fold Cross-Validation."
-    )
-
-
-    # ========================================================
-    # 4. INFORMASAUN DATASET
-    # ========================================================
-
-    st.subheader(
-        "📋 Informasaun Dataset"
-    )
-
-    st.write(
-        "Informasaun dataset bazeia ba dataset original "
-        "depois husi prosesu limpeza no validasaun."
-    )
-
-
-    # IMPORTANT:
-    # df_base = original cleaned dataset.
-    # This is used so database extra records do not
-    # change the documented 215 dataset.
-    total_dataset = len(df_base)
-
-    jumlah_features = len(nota_cols)
-
-    jumlah_target = 1
-
-
-    # --------------------------------------------------------
-    # Dataset KPI
-    # --------------------------------------------------------
-
-    dcol1, dcol2, dcol3, dcol4, dcol5 = st.columns(5)
-
-
-    with dcol1:
-
-        try:
-
-            render_kpi_card(
-                "Total Dataset",
-                total_dataset,
-            )
-
-        except Exception:
-
-            st.metric(
-                "Total Dataset",
-                total_dataset,
-            )
-
-
-    with dcol2:
-
-        try:
-
-            render_kpi_card(
-                "Training",
-                int(
-                    round(
-                        total_dataset * 0.80
-                    )
-                ),
-            )
-
-        except Exception:
-
-            st.metric(
-                "Training",
-                int(
-                    round(
-                        total_dataset * 0.80
-                    )
-                ),
-            )
-
-
-    with dcol3:
-
-        try:
-
-            render_kpi_card(
-                "Testing",
-                total_dataset
-                - int(
-                    round(
-                        total_dataset * 0.80
-                    )
-                ),
-            )
-
-        except Exception:
-
-            st.metric(
-                "Testing",
-                total_dataset
-                - int(
-                    round(
-                        total_dataset * 0.80
-                    )
-                ),
-            )
-
-
-    with dcol4:
-
-        try:
-
-            render_kpi_card(
-                "Input Attributes",
-                jumlah_features,
-            )
-
-        except Exception:
-
-            st.metric(
-                "Input Attributes",
-                jumlah_features,
-            )
-
-
-    with dcol5:
-
-        try:
-
-            render_kpi_card(
-                "Target",
-                jumlah_target,
-            )
-
-        except Exception:
-
-            st.metric(
-                "Target",
-                jumlah_target,
-            )
-
-
-    # --------------------------------------------------------
-    # Dataset Details
-    # --------------------------------------------------------
-
-    st.markdown("---")
-
-    info_col1, info_col2 = st.columns(2)
-
-
-    with info_col1:
-
-        st.markdown(
-            "### 📌 Atribut Input"
-        )
-
-        feature_df = pd.DataFrame(
-            {
-                "No": range(
-                    1,
-                    len(nota_cols) + 1,
-                ),
-                "Atribut": nota_cols,
-            }
-        )
-
-        st.dataframe(
-            feature_df,
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-    with info_col2:
-
-        st.markdown(
-            "### 🎯 Target / Classe"
-        )
-
-        target_counts = (
-            df_base[target_col]
-            .value_counts()
-            .reindex(
-                CLASSES,
-                fill_value=0,
-            )
-            .reset_index()
-        )
-
-        target_counts.columns = [
-            "Kategoria",
-            "Total",
-        ]
-
-        st.dataframe(
-            target_counts,
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-    # --------------------------------------------------------
-    # Dataset Preview
-    # --------------------------------------------------------
-
-    st.markdown("---")
-
-    st.markdown(
-        "### 👀 Preview Dataset"
-    )
-
-    preview_cols = (
-        nota_cols
-        + [target_col]
-    )
-
-    st.dataframe(
-        df_base[preview_cols].head(10),
-        use_container_width=True,
-        hide_index=True,
-    )
-
-
-    # ========================================================
-    # 5. DIVISAUN DATASET
-    # ========================================================
-
-    st.subheader(
-        "✂️ Divizaun Dataset Training no Testing"
-    )
-
-    X_dataset = df_base[
-        nota_cols
-    ].copy()
-
-    le_dataset = LabelEncoder()
-
-    le_dataset.fit(CLASSES)
-
-    y_dataset = le_dataset.transform(
-        df_base[target_col]
-    )
-
-
-    # Same split used in model development
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_dataset,
-        y_dataset,
-        test_size=0.20,
-        random_state=42,
-        stratify=y_dataset,
-    )
-
-
-    split_col1, split_col2, split_col3 = st.columns(3)
-
-
-    with split_col1:
-
-        st.metric(
-            "Total Dataset",
-            len(X_dataset),
-        )
-
-
-    with split_col2:
-
-        st.metric(
-            "Training 80%",
-            len(X_train),
-        )
-
-
-    with split_col3:
-
-        st.metric(
-            "Testing 20%",
-            len(X_test),
-        )
-
-
-    st.info(
-        f"Dataset fahe ba {len(X_train)} dadus ba "
-        f"training no {len(X_test)} dadus ba testing, "
-        "ho test_size=0.20, random_state=42 no stratify=y."
-    )
-
-
-    # ========================================================
-    # 6. TESTING PERFORMANCE
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "📊 Performance iha Testing Dataset"
-    )
-
-
-    preds_test = model.predict(
-        X_test
-    )
-
-
-    acc_test = accuracy_score(
-        y_test,
-        preds_test,
-    )
-
-
-    metric_col1, metric_col2 = st.columns(2)
-
-
-    with metric_col1:
-
-        st.metric(
-            "Accuracy Testing",
-            f"{acc_test * 100:.2f}%",
-        )
-
-
-    with metric_col2:
-
-        st.metric(
-            "Total Testing Data",
-            len(y_test),
-        )
-
-
-    # --------------------------------------------------------
-    # Classification Report
-    # --------------------------------------------------------
-
-    report_dict = classification_report(
-        y_test,
-        preds_test,
-        labels=list(range(len(CLASSES))),
-        target_names=CLASSES,
-        output_dict=True,
-        zero_division=0,
-    )
-
-
-    df_report = (
-        pd.DataFrame(report_dict)
-        .transpose()
-    )
-
-
-    st.markdown(
-        "### 📑 Classification Report"
-    )
-
-
-    st.dataframe(
-        df_report,
-        use_container_width=True,
-    )
-
-
-    # ========================================================
-    # 7. CONFUSION MATRIX
-    # ========================================================
-
-    st.subheader(
-        "🔲 Confusion Matrix"
-    )
-
-
-    cm = confusion_matrix(
-        y_test,
-        preds_test,
-        labels=list(range(len(CLASSES))),
-    )
-
-
-    fig_cm, ax_cm = plt.subplots(
-        figsize=(8, 6)
-    )
-
-
-    sns.heatmap(
-        cm,
-        annot=True,
-        fmt="d",
-        xticklabels=CLASSES,
-        yticklabels=CLASSES,
-        ax=ax_cm,
-        cmap="Blues",
-    )
-
-
-    ax_cm.set_xlabel(
-        "Prediction"
-    )
-
-    ax_cm.set_ylabel(
-        "Actual"
-    )
-
-    ax_cm.set_title(
-        "Confusion Matrix - Decision Tree"
-    )
-
-
-    st.pyplot(
-        fig_cm,
-        use_container_width=True,
-    )
-
-
-    plt.close(
-        fig_cm
-    )
-
-
-    # ========================================================
-    # 8. 5-FOLD CROSS-VALIDATION
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "🔄 5-Fold Cross-Validation"
-    )
-
-    st.write(
-        "5-Fold Cross-Validation utiliza dadus training "
-        "de 172 records atu avalia estabilidade modelu "
-        "iha 5 partes (folds) diferente."
-    )
-
-
-    st.info(
-        "Cross-Validation halo validation iha training dataset "
-        "depois de dataset fahe 80% training no 20% testing. "
-        "Dadus testing 43 la uza iha prosesu Cross-Validation."
-    )
-
-
-    # --------------------------------------------------------
-    # Model configuration for CV
-    # --------------------------------------------------------
-
-    model_cv = DecisionTreeClassifier(
-        criterion="entropy",
-        max_depth=10,
-        min_samples_split=5,
-        min_samples_leaf=1,
-        random_state=42,
-    )
-
-
-    # --------------------------------------------------------
-    # Calculate 5-Fold CV
-    # --------------------------------------------------------
-
-    try:
-
-        cv_scores = cross_val_score(
-            model_cv,
-            X_train,
-            y_train,
-            cv=5,
-            scoring="accuracy",
-        )
-
-
-        mean_cv = np.mean(
-            cv_scores
-        )
-
-
-        std_cv = np.std(
-            cv_scores
-        )
-
-
-        # ----------------------------------------------------
-        # CV KPI
-        # ----------------------------------------------------
-
-        cv_col1, cv_col2, cv_col3 = st.columns(3)
-
-
-        with cv_col1:
-
-            st.metric(
-                "Mean Accuracy",
-                f"{mean_cv * 100:.2f}%",
-            )
-
-
-        with cv_col2:
-
-            st.metric(
-                "Standard Deviation",
-                f"{std_cv * 100:.2f}%",
-            )
-
-
-        with cv_col3:
-
-            st.metric(
-                "Number of Folds",
-                5,
-            )
-
-
-        # ----------------------------------------------------
-        # Fold Results
-        # ----------------------------------------------------
-
-        st.markdown(
-            "### 📋 Rezultadu Kada Fold"
-        )
-
-
-        fold_df = pd.DataFrame(
-            {
-                "Fold": [
-                    "Fold 1",
-                    "Fold 2",
-                    "Fold 3",
-                    "Fold 4",
-                    "Fold 5",
-                ],
-                "Accuracy": cv_scores,
-            }
-        )
-
-
-        fold_df["Accuracy (%)"] = (
-            fold_df["Accuracy"] * 100
-        ).round(2)
-
-
-        st.dataframe(
-            fold_df[
-                [
-                    "Fold",
-                    "Accuracy (%)",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-        # ----------------------------------------------------
-        # CV Chart
-        # ----------------------------------------------------
-
-        st.markdown(
-            "### 📊 Gráfiku 5-Fold Cross-Validation"
-        )
-
-
-        if go is not None:
-
-            fig_cv = go.Figure()
-
-
-            fig_cv.add_trace(
-                go.Bar(
-                    x=fold_df["Fold"],
-                    y=fold_df["Accuracy (%)"],
-                    text=fold_df["Accuracy (%)"],
-                    texttemplate="%{text:.2f}%",
-                    textposition="auto",
-                )
-            )
-
-
-            fig_cv.add_hline(
-                y=mean_cv * 100,
-                line_dash="dash",
-                annotation_text=(
-                    f"Mean = {mean_cv * 100:.2f}%"
-                ),
-            )
-
-
-            fig_cv.update_layout(
-                title="Accuracy kada Fold",
-                xaxis_title="Fold",
-                yaxis_title="Accuracy (%)",
-                yaxis=dict(
-                    range=[
-                        max(
-                            0,
-                            float(
-                                fold_df[
-                                    "Accuracy (%)"
-                                ].min()
-                            )
-                            - 10,
-                        ),
-                        100,
-                    ]
-                ),
-                height=450,
-            )
-
-
-            st.plotly_chart(
-                fig_cv,
-                use_container_width=True,
-            )
-
-
-        else:
-
-            chart_df = fold_df.set_index(
-                "Fold"
-            )[
-                ["Accuracy (%)"]
-            ]
-
-            st.bar_chart(
-                chart_df
-            )
-
-
-        # ----------------------------------------------------
-        # Interpretation
-        # ----------------------------------------------------
-
-        st.markdown(
-            "### 📝 Interpretasaun"
-        )
-
-
-        st.write(
-            f"Rezultadu 5-Fold Cross-Validation hatudu "
-            f"katak modelu hetan mean accuracy "
-            f"{mean_cv * 100:.2f}% no standard deviation "
-            f"{std_cv * 100:.2f}%. "
-            f"Mean accuracy ne'e reprezenta performance "
-            f"modelu iha lima fold, enquanto standard deviation "
-            f"hatudu nivel variassaun entre fold sira."
-        )
-
-
-        if std_cv < 0.05:
-
-            st.success(
-                "Standard deviation ki'ik liu 5%, "
-                "ne'ebé hatudu katak performance modelu "
-                "relativamente estável entre fold sira."
-            )
-
-        elif std_cv < 0.10:
-
-            st.warning(
-                "Standard deviation entre 5% no 10%, "
-                "ne'ebé hatudu katak iha variassaun moderadu "
-                "entre fold sira."
-            )
-
-        else:
-
-            st.warning(
-                "Standard deviation boot liu 10%, "
-                "ne'ebé hatudu variassaun boot entre fold sira."
-            )
-
-
-        # ----------------------------------------------------
-        # Testing vs CV
-        # ----------------------------------------------------
-
-        st.markdown(
-            "### ⚖️ Komparasaun Testing no Cross-Validation"
-        )
-
-
-        comparison_df = pd.DataFrame(
-            {
-                "Métrica": [
-                    "Testing Accuracy",
-                    "5-Fold Mean Accuracy",
-                    "5-Fold Std. Deviation",
-                ],
-                "Valor": [
-                    f"{acc_test * 100:.2f}%",
-                    f"{mean_cv * 100:.2f}%",
-                    f"{std_cv * 100:.2f}%",
-                ],
-            }
-        )
-
-
-        st.dataframe(
-            comparison_df,
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-    except Exception as e:
-
-        st.error(
-            f"Erro durante 5-Fold Cross-Validation: {e}"
-        )
-
-
-    # ========================================================
-    # 9. PERFORMANCE METRICS
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "📐 Métrika Performance"
-    )
-
-
-    precision_macro = report_dict[
-        "macro avg"
-    ]["precision"]
-
-
-    recall_macro = report_dict[
-        "macro avg"
-    ]["recall"]
-
-
-    f1_macro = report_dict[
-        "macro avg"
-    ]["f1-score"]
-
-
-    m1, m2, m3, m4 = st.columns(4)
-
-
-    with m1:
-
-        st.metric(
-            "Accuracy",
-            f"{acc_test * 100:.2f}%",
-        )
-
-
-    with m2:
-
-        st.metric(
-            "Precision",
-            f"{precision_macro * 100:.2f}%",
-        )
-
-
-    with m3:
-
-        st.metric(
-            "Recall",
-            f"{recall_macro * 100:.2f}%",
-        )
-
-
-    with m4:
-
-        st.metric(
-            "F1-Score",
-            f"{f1_macro * 100:.2f}%",
-        )
-
-
-    # ========================================================
-    # 10. FEATURE IMPORTANCE
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "⭐ Feature Importance"
-    )
-
-
-    try:
-
-        importance_values = model.feature_importances_
-
-
-        feature_importance_df = pd.DataFrame(
-            {
-                "Atribut": nota_cols,
-                "Importance": importance_values,
-            }
-        ).sort_values(
-            "Importance",
-            ascending=False,
-        )
-
-
-        feature_importance_df[
-            "Importance (%)"
-        ] = (
-            feature_importance_df[
-                "Importance"
-            ]
-            * 100
-        ).round(2)
-
-
-        st.dataframe(
-            feature_importance_df[
-                [
-                    "Atribut",
-                    "Importance (%)",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-        if go is not None:
-
-            fig_importance = go.Figure()
-
-
-            fig_importance.add_trace(
-                go.Bar(
-                    x=feature_importance_df[
-                        "Importance (%)"
-                    ],
-                    y=feature_importance_df[
-                        "Atribut"
-                    ],
-                    orientation="h",
-                    text=feature_importance_df[
-                        "Importance (%)"
-                    ],
-                    texttemplate="%{text:.2f}%",
-                    textposition="auto",
-                )
-            )
-
-
-            fig_importance.update_layout(
-                title="Feature Importance",
-                xaxis_title="Importance (%)",
-                yaxis_title="Atribut",
-                height=500,
-            )
-
-
-            st.plotly_chart(
-                fig_importance,
-                use_container_width=True,
-            )
-
-        else:
-
-            st.bar_chart(
-                feature_importance_df.set_index(
-                    "Atribut"
-                )[
-                    "Importance (%)"
-                ]
-            )
-
-
-    except Exception as e:
-
-        st.warning(
-            f"Feature importance la disponivel: {e}"
-        )
-
-
-    # ========================================================
-    # 11. DECISION TREE VISUALIZATION
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "🌳 Vizualizasaun Decision Tree"
-    )
-
-
-    try:
-
-        fig_tree, ax_tree = plt.subplots(
-            figsize=(24, 12)
-        )
-
-
-        plot_tree(
-            model,
-            feature_names=nota_cols,
-            class_names=CLASSES,
-            filled=True,
-            rounded=True,
-            fontsize=8,
-            ax=ax_tree,
-        )
-
-
-        ax_tree.set_title(
-            "Decision Tree - Modelu Final"
-        )
-
-
-        st.pyplot(
-            fig_tree,
-            use_container_width=True,
-        )
-
-
-        plt.close(
-            fig_tree
-        )
-
-
-    except Exception as e:
-
-        st.warning(
-            f"Decision Tree la bele vizualiza: {e}"
-        )
-
-
-# ============================================================
-# TAB 3 - PREDICTION & DATA MANAGEMENT
-# ============================================================
-
-with tab3:
-
-    st.header(
-        "🔮 Prediksaun & Gestaun Dadus"
-    )
-
-
-    # ========================================================
-    # EXISTING DATABASE RECORDS
-    # ========================================================
-
-    st.subheader(
-        "💾 Dadus Rai iha Database"
-    )
-
-
-    current_extra_records = (
-        load_extra_from_db()
-    )
-
-
-    if current_extra_records:
-
-        df_db = pd.DataFrame(
-            current_extra_records
-        )
-
-
-        st.dataframe(
-            df_db,
-            use_container_width=True,
-            hide_index=True,
-        )
-
-
-        st.markdown(
-            "### 🗑️ Hamoos Dadus"
-        )
-
-
-        delete_index = st.number_input(
-            "Index dadus atu hamoos",
-            min_value=0,
-            max_value=max(
-                0,
-                len(current_extra_records) - 1,
-            ),
-            value=0,
-            step=1,
-        )
-
-
-        if st.button(
-            "🗑️ Delete Dadus",
-            use_container_width=True,
-        ):
-
-            delete_extra_from_db_by_index(
-                int(delete_index)
-            )
-
-            st.success(
-                "Dadus hamoos ho susesu."
-            )
-
-            st.rerun()
-
-    else:
-
-        st.info(
-            "Seidauk iha dadus extra iha database."
-        )
-
-
-    # ========================================================
-    # NEW PREDICTION
-    # ========================================================
-
-    st.markdown("---")
-
-    st.subheader(
-        "🔮 Halo Prediksaun Foun"
-    )
-
-
-    with st.form(
-        "prediction_form"
-    ):
-
-        pcol1, pcol2 = st.columns(2)
-
-
-        with pcol1:
-
-            nome_pessoal = st.text_input(
-                "Naran Pessoal"
-            )
-
-            id_sigap = st.text_input(
-                "ID SIGAP"
-            )
-
-            id_grp = st.text_input(
-                "ID GRP"
-            )
-
-            sexo = st.selectbox(
-                "Sexo",
-                [
-                    "Mane",
-                    "Feto",
-                ],
-            )
-
-
-        with pcol2:
-
-            local_trabalho = st.text_input(
-                "Local Trabalho"
-            )
-
-            cargo = st.text_input(
-                "Kargu"
-            )
-
-
-        st.markdown(
-            "### 📝 Atributu Avaliasaun"
-        )
-
-
-        input_values = {}
-
-
-        score_cols = st.columns(4)
-
-
-        for i, col in enumerate(nota_cols):
-
-            with score_cols[i % 4]:
-
-                input_values[col] = st.number_input(
-                    col,
-                    min_value=0.0,
-                    max_value=100.0,
-                    value=0.0,
-                    step=1.0,
-                )
-
-
-        submit_prediction = st.form_submit_button(
-            "🔮 Halo Prediksaun",
-            use_container_width=True,
-        )
-
-
-   if submit_prediction:
-
-    try:
-
-        # Kria DataFrame ho 1 linha no 8 atributu
-        input_df = pd.DataFrame(
-            [[
-                input_values["Asiduidade"],
-                input_values["Pontualidade"],
-                input_values["Produtividade"],
-                input_values["Kualidade_Servisu"],
-                input_values["Kooperasaun"],
-                input_values["Inisiativa"],
-                input_values["Disiplina"],
-                input_values["Responsabilidade"],
-            ]],
-            columns=nota_cols
-        )
-
-        # Konverte hotu ba numeric
-        input_df = input_df.apply(
-            pd.to_numeric,
-            errors="coerce"
-        )
-
-        # Verifika se iha valor mamuk
-        if input_df.isnull().any().any():
-
-            st.error(
-                "Favor prienxe hotu valor 8 atributu avaliasaun."
-            )
-
-        else:
-
-            # Halo prediction
-            prediction_encoded = model.predict(
-                input_df
-            )
-
-            prediction_label = le.inverse_transform(
-                prediction_encoded.astype(int)
-            )[0]
-
-            st.success(
-                f"Rezultadu Klasifikasaun: **{prediction_label}**"
-            )
-
-            # ---------------------------------------------
-            # Rai dadus ba database
-            # ---------------------------------------------
-
-            record = {
-                "nome_pessoal": nome_pessoal,
-                "id_sigap": id_sigap,
-                "id_grp": id_grp,
-                "sexo": sexo,
-                "local_trabalho": local_trabalho,
-                "cargo": cargo,
-                **input_values,
-                "Rezultadu_Avaliasaun": prediction_label,
-            }
-
-            if id_sigap.strip() == "":
-
-                st.warning(
-                    "ID SIGAP tenke prienxe molok rai dadus."
-                )
-
+    return pd.read_excel(file)
+
+if "authenticated" not in st.session_state:
+    st.session_state["authenticated"] = False
+
+if not st.session_state["authenticated"]:
+    st.markdown("""
+        <style>
+        .login-card {
+            background-color: #FFFFFF;
+            padding: 2.5rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);
+            border-top: 5px solid #2563EB;
+            max-width: 450px;
+            margin: 3rem auto;
+        }
+        .login-header-title {
+            color: #0F172A;
+            font-weight: 800;
+            font-size: 16px;
+            text-align: center;
+            letter-spacing: 0.5px;
+            margin-bottom: 5px;
+        }
+        .login-subtitle {
+            text-align: center;
+            color: #475569;
+            font-size: 13px;
+            margin-bottom: 20px;
+            font-weight: 500;
+        }
+        </style>
+    """, unsafe_allow_html=True)
+
+    st.markdown('<div class="login-card">', unsafe_allow_html=True)
+    st.markdown("""
+        <div style="text-align: center; font-size: 55px; margin-bottom: 10px;">🌳</div>
+        <div class="login-header-title">COMISSÃO DA FUNÇÃO PÚBLICA<br>REPÚBLICA DEMOCRÁTICA DE TIMOR-LESTE</div>
+        <div class="login-subtitle">Portal de Gestão e Classificação de Desempenho (Decision Tree)</div>
+    """, unsafe_allow_html=True)
+    
+    with st.form("login_form"):
+        username = st.text_input("Username:", placeholder="Hatama ita-nia username")
+        password = st.text_input("Password:", type="password", placeholder="Hatama ita-nia password")
+        st.markdown("<br>", unsafe_allow_html=True)
+        submit_login = st.form_submit_button("ENTRADA / LOGIN", use_container_width=True)
+        
+        if submit_login:
+            if verify_user(username, password):
+                st.session_state["authenticated"] = True
+                st.session_state["user_role"] = username
+                st.success("Login susesu!")
+                st.rerun()
+            elif "username" in st.secrets and "password" in st.secrets:
+                if username == st.secrets["username"] and password == st.secrets["password"]:
+                    st.session_state["authenticated"] = True
+                    st.success("Login susesu!")
+                    st.rerun()
+                else:
+                    st.error("⚠️ Username ka Password sala!")
             else:
+                st.error("⚠️ Credenciais la válidu ka dadus user la hetan.")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    st.stop()
 
-                try:
+render_header()
 
-                    save_extra_to_db(record)
+st.sidebar.markdown("## 🌳 CFP-RDTL Portal")
+st.sidebar.markdown("---")
 
-                    st.success(
-                        "Dadus no rezultadu prediction "
-                        "rai ona iha database."
-                    )
+if st.sidebar.button("🚪 Logout / Sai", use_container_width=True):
+    st.session_state["authenticated"] = False
+    st.rerun()
 
-                except Exception as e:
+if "extra_reports" not in st.session_state:
+    st.session_state["extra_reports"] = load_extra_from_db()
 
-                    st.error(
-                        f"Erro rai dadus iha database: {e}"
-                    )
+if "selected_category" not in st.session_state:
+    st.session_state["selected_category"] = None
 
-    except Exception as e:
+if "chart_key_version" not in st.session_state:
+    st.session_state["chart_key_version"] = 0
 
-        st.error(
-            f"Erro iha prediction: {e}"
-        )
+def generate_pdf_report(df_data, title_report):
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+    elements = []
+    
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'TitleStyle', parent=styles['Heading1'], fontSize=11, textColor=colors.HexColor('#0F172A'), spaceAfter=2, alignment=1, fontName='Helvetica-Bold'
+    )
+    subtitle_style = ParagraphStyle(
+        'SubTitleStyle', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#475569'), spaceAfter=15, alignment=1, fontName='Helvetica'
+    )
 
+    elements.append(Paragraph("REPÚBLICA DEMOCRÁTICA DE TIMOR-LESTE", title_style))
+    elements.append(Paragraph("COMISSÃO DA FUNÇÃO PÚBLICA (CFP)", title_style))
+    elements.append(Paragraph(title_report, subtitle_style))
+    elements.append(Spacer(1, 5))
 
-            st.success(
-                f"Rezultadu Klasifikasaun: **{prediction_label}**"
+    table_data = [["Naran Pessoal", "ID SIGAP", "Munisípiu", "Kargo", "Avaliasaun"]]
+    for _, row in df_data.iterrows():
+        table_data.append([
+            str(row.get("nome_pessoal", "")),
+            str(row.get("id_sigap", "")),
+            str(row.get("local_trabalho", "")),
+            str(row.get("cargo", "")),
+            str(row.get(target_col, ""))
+        ])
+
+    t = Table(table_data, colWidths=[150, 70, 90, 110, 80])
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563EB')),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, 0), 9),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
+        ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#F8FAFC')),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E2E8F0')),
+        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+        ('FONTSIZE', (0, 1), (-1, -1), 8),
+    ]))
+    
+    elements.append(t)
+    doc.build(elements)
+    buffer.seek(0)
+    return buffer
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 📁 Gestaun Dataset")
+uploaded_file = st.sidebar.file_uploader("Upload ficheiru Excel (.xlsx)", type=["xlsx"])
+
+if uploaded_file is not None:
+    try:
+        df_raw = load_data(uploaded_file)
+        rename_map = {
+            "Column1": "controlo_ativo_identificacao", "Column2": "nome_pessoal", "Column3": "id_sigap",
+            "Column4": "id_grp", "Column5": "sexo", "Column6": "data_de_nascimento", "Column7": "instituicao",
+            "Column8": "local_trabalho", "Column9": "funcao", "Column10": "cargo", "Column11": "data_fim_nao_exercicio",
+            "Column12": "temp1", "Column13": "Asiduidade", "Column14": "Pontualidade", "Column15": "Produtividade",
+            "Column16": "Kualidade_Servisu", "Column17": "Kooperasaun", "Column18": "Inisiativa",
+            "Column19": "Disiplina", "Column20": "Responsabilidade", "Column21": "Media",
+            "Column22": "Rezultadu_Avaliasaun", "Column23": "temp2",
+        }
+        df_raw.rename(columns={k: v for k, v in rename_map.items() if k in df_raw.columns}, inplace=True)
+
+        missing_cols = [col for col in nota_cols + [target_col] if col not in df_raw.columns]
+
+        if len(missing_cols) > 0:
+            st.sidebar.error(f"⚠️ Falta koluna: {', '.join(missing_cols)}")
+        else:
+            df_base = df_raw.dropna(subset=nota_cols + [target_col]).copy()
+            for col in nota_cols:
+                df_base[col] = pd.to_numeric(df_base[col], errors="coerce")
+
+            # --- CLEANING DADUS / HASAI REZULTADU_AV ---
+            df_base = df_base.dropna(subset=nota_cols).copy()
+            kategoria_validu = ["Bom", "Insuficiente", "Muito Bom", "Suficiente"]
+            df_base[target_col] = df_base[target_col].astype(str).str.strip()
+            df_base = df_base[df_base[target_col].isin(kategoria_validu)].copy()
+
+            st.session_state["extra_reports"] = load_extra_from_db()
+            if len(st.session_state["extra_reports"]) > 0:
+                df_extra = pd.DataFrame(st.session_state["extra_reports"])
+                df = pd.concat([df_base, df_extra], ignore_index=True)
+                df = df.drop_duplicates(subset=["id_sigap"], keep="last")
+            else:
+                df = df_base
+
+            st.sidebar.markdown("---")
+            st.sidebar.markdown("### 🔍 Filtru Globál Dadus")
+            cargo_list = ["Tomak (Hotu-hotu)"] + sorted(list(df["cargo"].dropna().unique()))
+            selected_cargo = st.sidebar.selectbox("Filtru Kargo:", cargo_list)
+
+            df_filtered = df.copy()
+            if selected_cargo != "Tomak (Hotu-hotu)":
+                df_filtered = df_filtered[df_filtered["cargo"] == selected_cargo]
+
+            st.sidebar.markdown("---")
+            csv_full = df_filtered.to_csv(index=False).encode("utf-8")
+            st.sidebar.download_button(
+                label="⬇️ Download Backup (CSV)", data=csv_full, file_name="dataset_cfp_filtrado.csv", mime="text/csv", use_container_width=True
             )
 
+            # Karga modelo .pkl
+            model, le = carregar_modelo_colab()
 
-            # ------------------------------------------------
-            # Save to database
-            # ------------------------------------------------
+            # Predict ba dadus tomak ba Dashboard
+            preds_encoded = model.predict(df_filtered[nota_cols])
+            df_filtered["Prediksaun"] = le.inverse_transform(preds_encoded)
 
-            record = {
-                "nome_pessoal": nome_pessoal,
-                "id_sigap": id_sigap,
-                "id_grp": id_grp,
-                "sexo": sexo,
-                "local_trabalho": local_trabalho,
-                "cargo": cargo,
-                **input_values,
-                "Rezultadu_Avaliasaun": prediction_label,
-            }
+            tab1, tab2, tab3 = st.tabs([
+                "📊 Dashboard Analítiku", "⚙️ Modelu & Performance", "🔮 Prediksaun & Gestaun Dadus"
+            ])
 
+            with tab1:
+                st.markdown("### 📈 Sumáriu Dezempenu Funsionáriu")
+                total_funs = len(df_filtered)
+                
+                counts_real = df_filtered[target_col].value_counts()
+                mb_real_pct = (counts_real.get("Muito Bom", 0) / total_funs) * 100 if total_funs > 0 else 0
+                b_real_pct = (counts_real.get("Bom", 0) / total_funs) * 100 if total_funs > 0 else 0
+                s_real_pct = (counts_real.get("Suficiente", 0) / total_funs) * 100 if total_funs > 0 else 0
+                i_real_pct = (counts_real.get("Insuficiente", 0) / total_funs) * 100 if total_funs > 0 else 0
 
-            if id_sigap.strip() == "":
+                counts_pred = df_filtered["Prediksaun"].value_counts()
+                mb_pred_pct = (counts_pred.get("Muito Bom", 0) / total_funs) * 100 if total_funs > 0 else 0
+                b_pred_pct = (counts_pred.get("Bom", 0) / total_funs) * 100 if total_funs > 0 else 0
+                s_pred_pct = (counts_pred.get("Suficiente", 0) / total_funs) * 100 if total_funs > 0 else 0
+                i_pred_pct = (counts_pred.get("Insuficiente", 0) / total_funs) * 100 if total_funs > 0 else 0
 
-                st.warning(
-                    "ID SIGAP tenke prienxe molok rai dadus."
+                col_m1, col_m2, col_m3, col_m4, col_m5 = st.columns(5)
+                with col_m1:
+                    render_kpi_card("Total Funsionáriu", str(total_funs), "👥 Dadus Filtradu")
+                    if st.button("Ver Dadus Tomak", key="btn_m1", use_container_width=True):
+                        st.session_state["selected_category"] = "Tomak" if st.session_state["selected_category"] != "Tomak" else None
+                with col_m2:
+                    render_kpi_card("Muito Bom", f"{mb_real_pct:.1f}%", f"Pred: {mb_pred_pct:.1f}%")
+                    if st.button("Filtru Muito Bom", key="btn_m2", use_container_width=True):
+                        st.session_state["selected_category"] = "Muito Bom" if st.session_state["selected_category"] != "Muito Bom" else None
+                with col_m3:
+                    render_kpi_card("Bom", f"{b_real_pct:.1f}%", f"Pred: {b_pred_pct:.1f}%")
+                    if st.button("Filtru Bom", key="btn_m3", use_container_width=True):
+                        st.session_state["selected_category"] = "Bom" if st.session_state["selected_category"] != "Bom" else None
+                with col_m4:
+                    render_kpi_card("Suficiente", f"{s_real_pct:.1f}%", f"Pred: {s_pred_pct:.1f}%")
+                    if st.button("Filtru Suficiente", key="btn_m4", use_container_width=True):
+                        st.session_state["selected_category"] = "Suficiente" if st.session_state["selected_category"] != "Suficiente" else None
+                with col_m5:
+                    render_kpi_card("Insuficiente", f"{i_real_pct:.1f}%", f"Pred: {i_pred_pct:.1f}%")
+                    if st.button("Filtru Insuficiente", key="btn_m5", use_container_width=True):
+                        st.session_state["selected_category"] = "Insuficiente" if st.session_state["selected_category"] != "Insuficiente" else None
+
+                selected_cat = st.session_state["selected_category"]
+                if selected_cat is not None:
+                    st.markdown("---")
+                    if selected_cat == "Tomak":
+                        df_table = df_filtered
+                        st.markdown(f"### 📋 Lista Funsionáriu Tomak ({len(df_table)})")
+                    else:
+                        df_table = df_filtered[df_filtered[target_col] == selected_cat]
+                        st.markdown(f"### 📋 Lista Funsionáriu ba Kategoria: `{selected_cat}` ({len(df_table)})")
+
+                    st.dataframe(df_table[["controlo_ativo_identificacao", "nome_pessoal", "id_sigap", "id_grp", "sexo", "local_trabalho", "cargo", target_col]], use_container_width=True)
+                    
+                    dl_col1, dl_col2 = st.columns(2)
+                    with dl_col1:
+                        csv_filtered = df_table.to_csv(index=False).encode("utf-8")
+                        st.download_button(label="📥 Download CSV", data=csv_filtered, file_name=f"relatorio_cfp_{selected_cat}.csv", mime="text/csv", key="dl_filtered_csv", use_container_width=True)
+                    with dl_col2:
+                        pdf_buffer = generate_pdf_report(df_table, f"Relatóriu Dezempenu Funsionáriu - {selected_cat}")
+                        st.download_button(label="📄 Download Relatóriu PDF Ofisiál", data=pdf_buffer, file_name=f"relatorio_cfp_{selected_cat}.pdf", mime="application/pdf", key="dl_filtered_pdf", use_container_width=True)
+
+                    if st.button("❌ Subar Tabela", key="hide_table_btn", use_container_width=True):
+                        st.session_state["selected_category"] = None
+                        st.rerun()
+
+                st.markdown("---")
+                col_g1, col_g2 = st.columns(2)
+                
+                with col_g1:
+                    st.markdown("##### 📊 Komparasaun Kategoria (Reál vs Prediksaun)")
+                    if go is not None:
+                        categories = ["Muito Bom", "Bom", "Suficiente", "Insuficiente"]
+                        real_counts = [counts_real.get(cat, 0) for cat in categories]
+                        pred_counts = [counts_pred.get(cat, 0) for cat in categories]
+
+                        fig_compare = go.Figure()
+                        fig_compare.add_trace(go.Bar(
+                            name="Dadus Reál", x=categories, y=real_counts, marker_color="#2563EB"
+                        ))
+                        fig_compare.add_trace(go.Bar(
+                            name="Prediksaun Tree", x=categories, y=pred_counts, marker_color="#60A5FA"
+                        ))
+                        fig_compare.update_layout(barmode="group", height=400, margin=dict(l=20, r=20, t=30, b=20))
+
+                        chart_key_bar = f"grafiku_real_vs_pred_{st.session_state['chart_key_version']}"
+                        st.plotly_chart(fig_compare, use_container_width=True, key=chart_key_bar)
+
+                with col_g2:
+                    st.markdown("##### 🍩 Proporsaun Persentajen (Reál vs Prediksaun)")
+                    if go is not None and make_subplots is not None:
+                        categories = ["Muito Bom", "Bom", "Suficiente", "Insuficiente"]
+                        colors_map = {"Muito Bom": "#1D4ED8", "Bom": "#3B82F6", "Suficiente": "#F59E0B", "Insuficiente": "#EF4444"}
+                        sizes_real = [counts_real.get(cat, 0) for cat in categories]
+                        sizes_pred = [counts_pred.get(cat, 0) for cat in categories]
+
+                        fig_donut = make_subplots(rows=1, cols=2, specs=[[{"type": "domain"}, {"type": "domain"}]], subplot_titles=["<b>Dadus Reál</b>", "<b>Prediksaun</b>"])
+                        fig_donut.add_trace(go.Pie(labels=categories, values=sizes_real, hole=0.4, marker_colors=[colors_map[cat] for cat in categories]), 1, 1)
+                        fig_donut.add_trace(go.Pie(labels=categories, values=sizes_pred, hole=0.4, marker_colors=[colors_map[cat] for cat in categories]), 1, 2)
+                        fig_donut.update_layout(height=400, margin=dict(l=10, r=10, t=40, b=10), showlegend=True)
+
+                        chart_key_donut = f"grafiku_donut_{st.session_state['chart_key_version']}"
+                        st.plotly_chart(fig_donut, use_container_width=True, key=chart_key_donut)
+
+            with tab2:
+                st.subheader("📋 Amostra Dadus (Preview)")
+                st.dataframe(df_filtered.head(10), use_container_width=True)
+                st.markdown("---")
+                st.subheader("🚀 Performance Modelu Decision Tree (Test Set 20% - Hanesan Colab)")
+
+                # --- TRAIN-TEST SPLIT (N=43) HODIN HETAN AKURASI SAMA COLAB ---
+                X_data = df_filtered[nota_cols]
+                y_data = le.transform(df_filtered[target_col])
+
+                _, X_test, _, y_test = train_test_split(
+                    X_data, y_data, test_size=0.20, random_state=42, stratify=y_data
                 )
 
-            else:
+                preds_test = model.predict(X_test)
+                acc_test = accuracy_score(y_test, preds_test)
 
-                try:
+                st.success(f"✅ Akurasi Modelu iha Test Set (20%): **{acc_test * 100:.2f}%**")
 
-                    save_extra_to_db(
-                        record
-                    )
+                col_eval1, col_eval2 = st.columns(2)
+                cm = confusion_matrix(y_test, preds_test)
 
-                    st.success(
-                        "Dadus no rezultadu prediction "
-                        "rai ona iha database."
-                    )
+                with col_eval1:
+                    st.markdown("##### 📉 Confusion Matrix (Test Set)")
+                    fig_cm, ax_cm = plt.subplots(figsize=(5, 4))
+                    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", cbar=False, xticklabels=le.classes_, yticklabels=le.classes_, ax=ax_cm)
+                    st.pyplot(fig_cm)
 
-                except Exception as e:
+                with col_eval2:
+                    st.markdown("##### 📑 Classification Report (Test Set)")
+                    report_dict = classification_report(y_test, preds_test, target_names=le.classes_, output_dict=True, zero_division=0)
+                    df_report = pd.DataFrame(report_dict).transpose()
+                    st.dataframe(df_report.style.format(subset=["precision", "recall", "f1-score", "support"], formatter="{:.2f}"), use_container_width=True)
 
-                    st.error(
-                        f"Erro rai dadus iha database: {e}"
-                    )
+                st.markdown("---")
+                st.subheader("🌳 Vizualizasaun Árbore Desizaun (Estruturadu & Formal)")
 
+                # --- VIZUALIZASAUN HIGH RESOLUTION (DPI=300) ---
+                fig_tree, ax_tree = plt.subplots(figsize=(22, 12), dpi=300)
+                plot_tree(
+                    model,
+                    feature_names=nota_cols,
+                    class_names=le.classes_,
+                    filled=True,
+                    rounded=True,
+                    proportion=False,
+                    precision=2,
+                    fontsize=7,
+                    ax=ax_tree
+                )
+                plt.title("Árbore Desizaun ba Klasifikasaun Dezempenu CFP-RDTL", fontsize=14, pad=20, fontweight="bold", color="#0F172A")
+                plt.tight_layout()
+                st.pyplot(fig_tree)
 
-        except Exception as e:
+            with tab3:
+                st.subheader("🔍 Prediksaun Funsionáriu Foun & Gestaun Dadus")
+                extra_records = load_extra_from_db()
+                st.session_state["extra_reports"] = extra_records
 
-            st.error(
-                f"Erro iha prediction: {e}"
-            )
+                if len(extra_records) > 0:
+                    for i, rec in enumerate(extra_records):
+                        c1, c2, c3, c4 = st.columns([3, 2, 2.5, 2.5])
+                        with c1: st.write(f"👤 **{rec.get('nome_pessoal')}** (`{rec.get('id_sigap')}`)")
+                        with c2: st.write(f"📍 {rec.get('local_trabalho')}")
+                        with c3: st.write(f"💼 {rec.get('cargo')}")
+                        with c4:
+                            res_val = rec.get(target_col, 'N/A')
+                            sub_res, sub_del = st.columns([2, 1])
+                            with sub_res: st.markdown(f"⭐ **{res_val}**")
+                            with sub_del:
+                                if st.button("🗑️", key=f"del_extra_{i}"):
+                                    delete_extra_from_db_by_index(i)
+                                    st.rerun()
+                else:
+                    st.info("ℹ️ Seidauk iha dadus foun rejisitadu iha database lokal.")
 
+                st.markdown("---")
+                st.markdown("#### ➕ Input Funsionáriu Foun ba Prediksaun")
 
-# ============================================================
-# FOOTER
-# ============================================================
+                with st.form("funsionariu_form"):
+                    municipios = ["Aileu", "Ainaro", "Baucau", "Bobonaro", "Covalima", "Díli", "Ermera", "Lautém", "Liquiçá", "Manatuto", "Manufahi", "Oe-Cusse Ambeno", "Viqueque"]
+                    cargos_list = ["Técnico Superior", "Técnico Profissional", "Assistente Administrativo", "Diretor Nacional"]
 
-st.markdown("---")
+                    col_f1, col_f2 = st.columns(2)
+                    with col_f1:
+                        nome_input = st.text_input("Naran Pessoal:")
+                        id_sigap_input = st.text_input("ID SIGAP:")
+                        sexo_input = st.selectbox("Sexo:", ["M", "F"])
+                        local_input = st.selectbox("Munisípiu:", municipios)
+                    with col_f2:
+                        id_grp_input = st.text_input("ID GRP:")
+                        cargo_input = st.selectbox("Kargo:", cargos_list)
 
-st.caption(
-    "Sistema Avaliasaun no Klasifikasaun Desempenhu "
-    "Funsionariu iha Komisaun Funsaun Publika "
-    "utiliza metode Decision Tree."
-)
+                    st.markdown("##### 📊 Nota Avaliasaun Dezempenu (1.0 - 5.0)")
+                    col_n1, col_n2, col_n3, col_n4 = st.columns(4)
+                    with col_n1:
+                        asid = st.number_input("Asiduidade:", 1.0, 5.0, 4.0)
+                        pont = st.number_input("Pontualidade:", 1.0, 5.0, 4.0)
+                    with col_n2:
+                        prod = st.number_input("Produtividade:", 1.0, 5.0, 4.0)
+                        kual = st.number_input("Kualidade Servisu:", 1.0, 5.0, 4.0)
+                    with col_n3:
+                        koop = st.number_input("Kooperasaun:", 1.0, 5.0, 4.0)
+                        inis = st.number_input("Inisiativa:", 1.0, 5.0, 4.0)
+                    with col_n4:
+                        disi = st.number_input("Disiplina:", 1.0, 5.0, 4.0)
+                        resp = st.number_input("Responsabilidade:", 1.0, 5.0, 4.0)
 
-st.caption(
-    "Dataset original: 215 records | "
-    "Training: 172 records | "
-    "Testing: 43 records | "
-    "Input attributes: 8 | "
-    "5-Fold Cross-Validation"
-)
+                    submit_funs = st.form_submit_button("🔮 Halo Prediksaun & Guarda", use_container_width=True)
+
+                    if submit_funs:
+                        if not nome_input or not id_sigap_input:
+                            st.error("⚠️ Naran no ID SIGAP keta mamuk!")
+                        else:
+                            input_df = pd.DataFrame([[asid, pont, prod, kual, koop, inis, disi, resp]], columns=nota_cols)
+                            pred_encoded = model.predict(input_df)[0]
+                            pred_label = le.inverse_transform([pred_encoded])[0]
+
+                            record = {
+                                "nome_pessoal": nome_input, "id_sigap": id_sigap_input, "id_grp": id_grp_input,
+                                "sexo": sexo_input, "local_trabalho": local_input, "cargo": cargo_input,
+                                "Asiduidade": asid, "Pontualidade": pont, "Produtividade": prod,
+                                "Kualidade_Servisu": kual, "Kooperasaun": koop, "Inisiativa": inis,
+                                "Disiplina": disi, "Responsabilidade": resp, target_col: pred_label
+                            }
+                            save_extra_to_db(record)
+                            st.success(f"✅ Prediksaun ba **{nome_input}**: **{pred_label}**!")
+                            st.rerun()
+
+    except Exception as e:
+        st.sidebar.error(f"❌ Erru lee ficheiru: {e}")
+else:
+    st.info("👈 Favor submete (upload) ficheiru Excel iha sidebar atu hahú.")
