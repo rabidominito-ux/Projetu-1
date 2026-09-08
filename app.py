@@ -2147,27 +2147,96 @@ with tab3:
         )
 
 
-    if submit_prediction:
+   if submit_prediction:
 
+    try:
+
+        # Kria DataFrame ho 1 linha no 8 atributu
         input_df = pd.DataFrame(
-            [
-                input_values
-            ]
+            [[
+                input_values["Asiduidade"],
+                input_values["Pontualidade"],
+                input_values["Produtividade"],
+                input_values["Kualidade_Servisu"],
+                input_values["Kooperasaun"],
+                input_values["Inisiativa"],
+                input_values["Disiplina"],
+                input_values["Responsabilidade"],
+            ]],
+            columns=nota_cols
         )
 
+        # Konverte hotu ba numeric
+        input_df = input_df.apply(
+            pd.to_numeric,
+            errors="coerce"
+        )
 
-        try:
+        # Verifika se iha valor mamuk
+        if input_df.isnull().any().any():
 
+            st.error(
+                "Favor prienxe hotu valor 8 atributu avaliasaun."
+            )
+
+        else:
+
+            # Halo prediction
             prediction_encoded = model.predict(
                 input_df
             )
 
+            prediction_label = le.inverse_transform(
+                prediction_encoded.astype(int)
+            )[0]
 
-            prediction_label = (
-                le.inverse_transform(
-                    prediction_encoded.astype(int)
-                )[0]
+            st.success(
+                f"Rezultadu Klasifikasaun: **{prediction_label}**"
             )
+
+            # ---------------------------------------------
+            # Rai dadus ba database
+            # ---------------------------------------------
+
+            record = {
+                "nome_pessoal": nome_pessoal,
+                "id_sigap": id_sigap,
+                "id_grp": id_grp,
+                "sexo": sexo,
+                "local_trabalho": local_trabalho,
+                "cargo": cargo,
+                **input_values,
+                "Rezultadu_Avaliasaun": prediction_label,
+            }
+
+            if id_sigap.strip() == "":
+
+                st.warning(
+                    "ID SIGAP tenke prienxe molok rai dadus."
+                )
+
+            else:
+
+                try:
+
+                    save_extra_to_db(record)
+
+                    st.success(
+                        "Dadus no rezultadu prediction "
+                        "rai ona iha database."
+                    )
+
+                except Exception as e:
+
+                    st.error(
+                        f"Erro rai dadus iha database: {e}"
+                    )
+
+    except Exception as e:
+
+        st.error(
+            f"Erro iha prediction: {e}"
+        )
 
 
             st.success(
