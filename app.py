@@ -198,7 +198,8 @@ def render_tab_model_performance(model, df: pd.DataFrame) -> None:
     le = LabelEncoder()
     y_encoded = le.fit_transform(y)
     
-    X_train, X_test, y_train, y_test = train_train_test_split(X, y_encoded, test_size=0.3, random_state=42) if 'train_test_split' in globals() else (X, X, y_encoded, y_encoded)
+    # Divizaun dadus treino no teste
+    X_train, X_test, y_train, y_test = train_test_split(X, y_encoded, test_size=0.3, random_state=42)
     
     if model:
         y_pred = model.predict(X_test)
